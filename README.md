@@ -50,7 +50,7 @@ Browser tests: `npm run build && npm run e2e` (first time: `npx playwright insta
 
 Docker: `docker compose up --build` serves it with nginx on http://localhost:8080.
 
-Branches: every push to `main` goes to production: GitHub Actions runs CI and, if it passes, deploys to Vercel. `develop` is still the default branch, and pull requests into `main` must come from it. The deploy needs the repository secrets `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`.
+Branches: every push to `main` goes to production: GitHub Actions runs CI and, if it passes, deploys to Vercel. Vercel's own deploy of `main` is turned off in `vercel.json`, so nothing reaches production without CI; other branches still get previews. `develop` is still the default branch, and pull requests into `main` must come from it. The deploy needs the repository secrets `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`.
 
 ## How it works
 The full explanation, with the equations and the limits, is in [docs/ALGORITHMS.md](docs/ALGORITHMS.md). In short:

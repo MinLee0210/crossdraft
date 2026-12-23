@@ -1,14 +1,15 @@
 import type { Metadata, Viewport } from 'next';
-import { Inter, JetBrains_Mono, Space_Grotesk } from 'next/font/google';
+import localFont from 'next/font/local';
 import './globals.css';
 import './landing.css';
 import { HOME_DESCRIPTION, HOME_TITLE, OG_IMAGE } from '@/lib/seo';
 import { AUTHOR, SITE_NAME, SITE_URL } from '@/lib/site';
 
-// 'vietnamese' is required: without it ă, ơ, ư, ạ and the stacked tone marks fall back to a system font.
-const sans = Inter({ subsets: ['latin', 'latin-ext', 'vietnamese'], variable: '--font-sans', display: 'swap' });
-const display = Space_Grotesk({ subsets: ['latin', 'latin-ext', 'vietnamese'], weight: ['500', '600', '700'], variable: '--font-display', display: 'swap' });
-const mono = JetBrains_Mono({ subsets: ['latin', 'latin-ext', 'vietnamese'], weight: ['400', '500', '600'], variable: '--font-mono', display: 'swap' });
+// Served from app/fonts, not fetched from Google at build time. The files must keep the Vietnamese letters:
+// without them ă, ơ, ư, ạ and the stacked tone marks fall back to a system font.
+const sans = localFont({ src: './fonts/inter.woff2', weight: '100 900', variable: '--font-sans', display: 'swap' });
+const display = localFont({ src: './fonts/space-grotesk.woff2', weight: '500 700', variable: '--font-display', display: 'swap' });
+const mono = localFont({ src: './fonts/jetbrains-mono.woff2', weight: '400 600', variable: '--font-mono', display: 'swap' });
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
