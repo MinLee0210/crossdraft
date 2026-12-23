@@ -20,11 +20,11 @@ Crossdraft: Next.js (App Router, TypeScript) static site, a 2D airflow sketchpad
 - `lib/site.ts`, `lib/seo.ts`, `lib/content.ts`, `components/Doc.tsx`, `components/Guide.tsx`, `app/learn/`, `app/vi/learn/`, `app/sitemap.ts`, `app/robots.ts`: SEO and GEO. The guide pages (what it is, cross-ventilation basics, how it works, feng shui and airflow, examples, FAQ) are server-rendered, bilingual (`/learn`, `/vi/learn`), with canonical and hreflang metadata, JSON-LD (WebApplication on `/`, TechArticle, FAQPage, BreadcrumbList), a sitemap and robots.txt. Text lives in `lib/content.ts`; it must describe behaviour the app really has and keep the "indicative, not CFD" and "tradition, not engineering" framing. The site URL comes from `NEXT_PUBLIC_SITE_URL` (default the Vercel alias). `public/og.png` is the social preview, `public/llms.txt` is an optional summary for AI tools. `tests/seo.test.ts` checks both languages exist for every page.
 - `lib/i18n.ts`: `EN` (source of truth) and `VI` dictionaries plus `translate(lang, key, vars)`. Components use `useT()`; the engine uses its own `t`. Every key must exist in both languages; `tests/i18n.test.ts` enforces it.
 - `lib/gif.ts`: animated GIF encoder (`medianCut`, `Quantizer`, `GifEncoder`). Pure. The engine records the canvas into it (`recordGif`) and stamps the "not CFD" caption on every frame.
-- `lib/sweep.ts`: `Sweep` runs a layout against 8 or 16 wind directions on its own `Sim`, time-sliced via `advance(budgetMs)`; `summarise`. Pure. The engine drops results (`dropSweep`) whenever the drawing changes.
+- `lib/sweep.ts`: `Sweep` runs a layout against 8 or 16 wind directions on its own `Sim`, time-sliced via `advance(budgetMs)`; `summarise`. Pure. The engine drops results (`dropSweep`) whenever the drawing, cell size, physics or fan swing changes.
 - `lib/storage.ts`: localStorage access for the project (`saveProjectCode` returns a result, never throws; `readProjectCode`, `readLegacyV2`, `projectIsDrawn`). A failed save sets `UiState.saveWarn`, shown as a banner.
 - `lib/render.ts`: all canvas drawing as free functions over an `Engine` (`render`, `drawBoard`, `drawHUD`, ...). The engine members it reads are public on purpose; keep state and behaviour in `engine.ts`.
 - `lib/export.ts`: PNG and GIF export (`exportPng`, `recordGif`, `captureGif`, `finishGif`) as free functions over an `Engine`.
-- `lib/flow.ts`: `flowThrough` gives flow through outside openings and air changes per hour from the velocity field. Pure, plan view only, assumes full-height openings.
+- `lib/flow.ts`: `flowThrough` gives flow through outside openings and air changes per hour from the solver's averaged face flows (`mfu`, `mfv`), never from `u`/`v`, which do not balance; `blockage` says how much of the board the drawing covers across the wind. Pure, plan view only, assumes full-height openings.
 - `lib/sweepRunner.ts`, `lib/sweep.worker.ts`: the wind sweep runs one direction per Web Worker (up to 4), and falls back to in-thread `Sweep` where workers are missing or fail. The engine only sees the `SweepJob` interface.
 - `lib/engine.ts`: class `Engine` owns the solver, editing state, canvas rendering, particles, A/B tests, persistence and the rAF loop. React never touches the canvas; it reads `engine.getSnapshot()` through `useSyncExternalStore` and calls engine methods.
 - `components/`: `App` (shell, keyboard), `Stage` (tools, canvas), `Side` (wind, rooms, compare, layouts, physics, save/load), `WindRose` (sweep chart), `ThemeToggle` (sun/moon button; sets `data-theme` on `<html>`, saved as `crossdraft.theme`).
@@ -38,7 +38,8 @@ Crossdraft: Next.js (App Router, TypeScript) static site, a 2D airflow sketchpad
 - Keyboard drawing goes through the same pointer path (`kbMove`, `kbPress`, `kbCancel`); the engine builds synthetic pointer events, so linked-board and tool rules apply unchanged.
 - Vietnamese compass names differ from English letters (N is Nam). Always call `compass(deg, lang)`; see `docs/VIETNAMESE.md`.
 - Undo history (`hist`, `redoStack`) holds cell snapshots and world snapshots (`{ world }`); notes and arrows are undone through the active board's history.
-- A new tunable on `Sim` goes in `Sim.PARAMS` so a resize keeps it.
+- A new tunable on `Sim` goes in `Sim.PARAMS` so a resize keeps it. One the user can change also goes in `PHYS_RANGE` in `lib/layout.ts`, so it is saved and shared.
+- While an A/B test runs the design is locked: any new engine action that changes the drawing, wind or physics must start with `if (this.testLocked()) return;`.
 - Units: m, s, m/s. `cellSize` converts cells to metres.
 - Padded grid: index = (x+1) + (y+1)*S, where S = W+2. Ghost ring at 0 and W+1 / H+1. Use `sim.idx(x,y)`.
 - Cell types: 0 empty, 1 wall, 2 opening, 3 fan (dir in `fdir`), 4 heater, 5 screen (porous: not solid, damped by quadratic drag, listed in `sim.screens`), 6 door (`T_DOOR`: a closed door, solid like a wall; the door tool toggles it with an opening). Layout bytes: 0-6, and 10+d for a fan facing d.
@@ -52,7 +53,7 @@ Crossdraft: Next.js (App Router, TypeScript) static site, a 2D airflow sketchpad
 - Never hard-code user-facing strings. Add a key to `EN` and `VI` in `lib/i18n.ts`. Insight and Phong Thuy text must say "tradition, not engineering" where relevant and never score luck.
 
 ## Hard-won gotchas
-- SOR omega 1.95 diverges. Keep omega <= 1.8. More pressure iterations did not reduce residual divergence (it is structural), so keep iters ~16.
+- SOR omega 1.95 diverges. Keep omega <= 1.8 and iters ~16.
 - `suggestDt()` clamps the CFL estimate: corner cells spike far above the free stream and would stall the sim.
 - `analyze()` marks the ghost ring as -9. Rooms touching the edge are "outside" (-1). Openings split rooms.
 - Sampling skips solid cells and renormalises weights. Do not use plain bilinear near walls.

@@ -57,7 +57,7 @@ The full explanation, with the equations and the limits, is in [docs/ALGORITHMS.
 - Incompressible "stable fluids" solver (Stam) on a padded grid: advect, project (SOR pressure solve), advect scalars.
 - Scalars: fresh air (tracer), air age, temperature. Section view adds Boussinesq buoyancy.
 - Walls are solid cells; openings are fluid cells that also split rooms for metrics.
-- Score = 50 x flushed + 30 x (1 - dead zone) + 20 x comfort.
+- Score = 50 x flushed + 30 x (1 - dead zone) + 20 x comfort. Dead zones do not count as comfortable, and gaps of 5 points or less are a tie.
 
 ## Limitations (read before quoting a number)
 - 2D only. A plan has no flow over the roof, so indoor speeds and deflection are overstated.

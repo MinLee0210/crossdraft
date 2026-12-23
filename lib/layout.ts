@@ -1,8 +1,45 @@
 import { clamp } from './format';
-import { T_FAN, type Mode } from './sim';
+import { Sim, T_DOOR, T_FAN, type Mode } from './sim';
 import { cleanWorld, type WorldItem } from './world';
 
-/** A drawing, independent of the solver. `types` holds one byte per cell: 0-5 cell type, 10+d fan facing d (0-7). */
+/** The physics settings a user can change, and the range each may take. Their defaults are the initial values on `Sim`. */
+const PHYS_RANGE = {
+  mixing: [0, 0.15],
+  swirl: [0, 2],
+  fanSpeed: [0.5, 8],
+  heatDT: [5, 40],
+  gain: [0, 80],
+  ceilH: [2.2, 5],
+  swing: [0, 12]
+} as const;
+export type PhysKey = keyof typeof PHYS_RANGE;
+export type Phys = Record<PhysKey, number>;
+export const PHYS_KEYS = Object.keys(PHYS_RANGE) as PhysKey[];
+
+export function physOf(s: Phys): Phys {
+  const out = {} as Phys;
+  for (const k of PHYS_KEYS) out[k] = s[k];
+  return out;
+}
+export const PHYS_DEFAULTS: Readonly<Phys> = physOf(new Sim(1, 1));
+
+/** Keeps only the settings that differ from the defaults, or undefined when none do, so ordinary codes stay short. */
+export function changedPhys(p: Phys): Partial<Phys> | undefined {
+  const out: Partial<Phys> = {};
+  for (const k of PHYS_KEYS) if (p[k] !== PHYS_DEFAULTS[k]) out[k] = p[k];
+  return Object.keys(out).length ? out : undefined;
+}
+function cleanPhys(o: unknown): Partial<Phys> | undefined {
+  if (!o || typeof o !== 'object') return undefined;
+  const p = physOf(PHYS_DEFAULTS);
+  for (const k of PHYS_KEYS) {
+    const v = (o as Record<string, unknown>)[k];
+    if (typeof v === 'number' && Number.isFinite(v)) p[k] = clamp(v, PHYS_RANGE[k][0], PHYS_RANGE[k][1]);
+  }
+  return changedPhys(p);
+}
+
+/** A drawing, independent of the solver. `types` holds one byte per cell: 0-6 cell type, 10+d fan facing d (0-7). */
 export interface Layout {
   mode: Mode;
   W: number;
@@ -10,6 +47,8 @@ export interface Layout {
   cell: number;
   wind: { speed: number; deg: number };
   types: Uint8Array;
+  /** Physics settings that differ from the defaults. A missing one means the default, also in codes from before they were saved. */
+  phys?: Partial<Phys>;
   /** Notes and arrows around the board. Illustration only. */
   world?: WorldItem[];
 }
@@ -60,6 +99,7 @@ export function serialize(s: Layout): string {
     cell: s.cell,
     wind: s.wind,
     rle: rle(s.types),
+    ...(s.phys ? { phys: s.phys } : {}),
     ...(s.world && s.world.length ? { world: s.world } : {})
   });
 }
@@ -78,7 +118,8 @@ export function deserialize(str: string): Layout {
   if (W < GRID_MIN.W || H < GRID_MIN.H || W > GRID_MAX.W || H > GRID_MAX.H) throw new Error('Grid size out of range.');
   if (!o.wind || typeof o.wind !== 'object') throw new Error('Missing wind settings.');
   const mode: Mode = o.mode === 'section' ? 'section' : 'plan';
-  const world = cleanWorld(o.world);
+  const world = cleanWorld(o.world),
+    phys = cleanPhys(o.phys);
   return {
     mode,
     W,
@@ -86,6 +127,7 @@ export function deserialize(str: string): Layout {
     cell: clamp(+o.cell || 0.25, 0.05, 1),
     wind: { speed: clamp(+o.wind.speed || 0, 0, 12), deg: (((+o.wind.deg || 0) % 360) + 360) % 360 },
     types: unrle(o.rle, W * H),
+    ...(phys ? { phys } : {}),
     ...(world.length ? { world } : {})
   };
 }
@@ -95,7 +137,7 @@ export const encodeCell = (type: number, fdir: number): number => (type === T_FA
 /** Inverse of encodeCell. Unknown values decode to empty. */
 export function decodeCell(t: number): { type: number; fdir: number } {
   if (t >= 10) return { type: T_FAN, fdir: (t - 10) & 7 };
-  return { type: t <= 5 ? t : 0, fdir: 0 };
+  return { type: t <= T_DOOR ? t : 0, fdir: 0 };
 }
 
 const b64url = (str: string): string => btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { serialize, deserialize, type Layout } from '../lib/layout';
-import { T_OPEN, T_WALL } from '../lib/sim';
+import { SCORE_NOISE, T_OPEN, T_WALL } from '../lib/sim';
 import { summarise, Sweep } from '../lib/sweep';
 import { createSweep } from '../lib/sweepRunner';
 
@@ -43,7 +43,8 @@ describe('wind sweep', () => {
     const by = (d: number) => sw.results.find((r) => r.deg === d)!.score!.score;
     expect(Math.min(by(90), by(270))).toBeGreaterThan(Math.max(by(0), by(180)));
     const s = summarise(sw.results)!;
-    expect([90, 270]).toContain(s.best.deg);
+    // Oblique wind can tie with head-on wind, so ask for a score within the noise of the best rather than for the top row.
+    expect(Math.min(by(90), by(270))).toBeGreaterThanOrEqual(s.best.score!.score - SCORE_NOISE);
     expect(s.spread).toBeGreaterThan(5);
   }, 120000);
 

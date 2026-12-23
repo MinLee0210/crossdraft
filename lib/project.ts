@@ -18,7 +18,7 @@ export interface BoardRec {
   mode: Mode;
   /** Layout codes by mode. The entry for `mode` is always present. */
   saved: Partial<Record<Mode, string>>;
-  /** Reserved: id of the board this one is a linked copy of (keeps the same walls). Not used yet. */
+  /** Id of the board this one is a linked copy of: it follows that board's drawing and keeps its own wind and physics. */
   link?: number;
 }
 

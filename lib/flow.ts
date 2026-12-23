@@ -19,33 +19,62 @@ export interface RoomFlow {
   /** Air changes per hour: the inflow through the room's outside openings, per hour, divided by the room's area. */
   ach: number;
 }
+/** Above this share of the board's width the sides of the board squeeze the wind, and flows through the house read clearly high. */
+export const BLOCKAGE_MAX = 1 / 3;
+
+/** Share of the board's width, seen along the wind, that the drawing covers. 0 when nothing is drawn or there is no wind. Plan view only. */
+export function blockage(sim: Sim): number {
+  const L = Math.hypot(sim.ex, sim.ey);
+  if (sim.mode !== 'plan' || L < 0.05) return 0;
+  const { W, H, S, labels: lab, solid } = sim,
+    nx = Math.abs(sim.ey) / L,
+    ny = Math.abs(sim.ex) / L,
+    sx = -sim.ey / L,
+    sy = sim.ex / L;
+  let lo = Infinity,
+    hi = -Infinity;
+  for (let j = 1; j <= H; j++)
+    for (let i = 1; i <= W; i++) {
+      const c = i + j * S;
+      if (lab[c] <= 0 && !solid[c]) continue;
+      const d = i * sx + j * sy;
+      if (d < lo) lo = d;
+      if (d > hi) hi = d;
+    }
+  return hi < lo ? 0 : (hi - lo + nx + ny) / (W * nx + H * ny);
+}
+
 export interface FlowResult {
   openings: OpeningFlow[];
   rooms: RoomFlow[];
 }
 
 /**
- * Looks only at openings that touch exactly one room and the outside (windows, front doors). The flow through an opening is the
- * velocity component along its outward normal, summed over its cells. Dividing by the room's area makes the ceiling height cancel
- * out, which assumes the opening spans the full height, so a real window passes less. Plan view only.
+ * Looks only at openings that touch exactly one room and the outside (windows, front doors). The flow is read on the faces between
+ * the opening's cells and the room's cells, from the solver's averaged face flows, which balance cell by cell: over a settled run
+ * a room takes in as much air as it gives out. Dividing by the room's area makes the ceiling height cancel out, which assumes the
+ * opening spans the full height, so a real window passes less. Plan view only.
  */
 export function flowThrough(sim: Sim, areas: { id: number; area: number }[]): FlowResult {
   const out: FlowResult = { openings: [], rooms: [] };
   if (sim.mode !== 'plan') return out;
-  const h = sim.cellSize;
+  const { S, cellSize: h, labels: lab, mfu, mfv } = sim;
   for (const o of findOpenings(sim)) {
     if (!o.outside || o.rooms.length !== 1 || o.facing === null) continue;
-    const f = (o.facing * Math.PI) / 180,
-      nx = Math.sin(f),
-      ny = -Math.cos(f);
+    const room = o.rooms[0];
     let inflow = 0,
       outflow = 0;
+    const face = (q: number) => {
+      if (q > 0) inflow += q * h;
+      else outflow -= q * h;
+    };
     for (const c of o.cells) {
-      const q = (sim.u[c] * nx + sim.v[c] * ny) * h;
-      if (q > 0) outflow += q;
-      else inflow -= q;
+      if (lab[c + 1] === room) face(mfu[c]);
+      if (lab[c - 1] === room) face(-mfu[c - 1]);
+      if (lab[c + S] === room) face(mfv[c]);
+      if (lab[c - S] === room) face(-mfv[c - S]);
     }
-    out.openings.push({ room: o.rooms[0], facing: o.facing, width: o.width * h, inflow, outflow });
+    out.openings.push({ room, facing: o.facing, width: o.width * h, inflow, outflow });
   }
   for (const r of areas) {
     const q = out.openings.filter((o) => o.room === r.id).reduce((a, o) => a + o.inflow, 0);

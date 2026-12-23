@@ -8,6 +8,7 @@ export interface SweepPhysics {
   heatDT: number;
   gain: number;
   ceilH: number;
+  swing?: number;
 }
 export interface SweepRow {
   deg: number;

@@ -11,6 +11,8 @@ export const T_EMPTY = 0,
   T_DOOR = 6;
 /** Loss coefficient of a screen, plant or curtain cell: pressure drop = 0.5 * rho * K * u^2 across one cell. Plausible, not measured. */
 export const SCREEN_K = 5;
+/** Time constant of the averaged face flows, s. Long enough to smooth eddies shed at the corners. */
+export const FLUX_TAU = 20;
 const R2 = Math.SQRT1_2;
 // 8 fan directions: E, SE, S, SW, W, NW, N, NE (screen coords, y down)
 export const FAN_VEC: [number, number][] = [
@@ -121,6 +123,9 @@ function bil(q: Float32Array, x: number, y: number, W: number, H: number, S: num
   return (w0 * q[a] + w1 * q[b] + w2 * q[c] + w3 * q[d]) / sw;
 }
 
+/** Two scores this close are a tie: refining the grid of the same drawing moves the gap between two layouts by about this much. */
+export const SCORE_NOISE = 5;
+
 export class Sim {
   mode: Mode = 'plan'; // 'plan' (top-down, no gravity) | 'section' (side view, buoyancy on)
   cellSize = 0.25; // metres per cell
@@ -154,7 +159,8 @@ export class Sim {
     'cool',
     'coolPlan',
     'gain',
-    'ceilH'
+    'ceilH',
+    'swing'
   ] as const;
   copyParamsFrom(old: Sim): void {
     const self = this as unknown as Record<string, unknown>,
@@ -181,6 +187,13 @@ export class Sim {
   temp!: Float32Array;
   temp0!: Float32Array;
   spd!: Float32Array;
+  /** Flow across the right and the bottom face of each cell, m/s. Unlike u and v these balance in every cell, so volumes are measured from them. */
+  fu!: Float32Array;
+  fv!: Float32Array;
+  /** The same, averaged over the last FLUX_TAU seconds since the drawing or wind last changed. */
+  mfu!: Float32Array;
+  mfv!: Float32Array;
+  private fluxT = 0;
   cell!: Uint8Array;
   fdir!: Uint8Array;
   solid!: Uint8Array;
@@ -234,6 +247,11 @@ export class Sim {
     this.temp = F();
     this.temp0 = F();
     this.spd = F();
+    this.fu = F();
+    this.fv = F();
+    this.mfu = F();
+    this.mfv = F();
+    this.fluxT = 0;
     this.cell = new Uint8Array(N);
     this.fdir = new Uint8Array(N);
     this.solid = new Uint8Array(N);
@@ -334,6 +352,7 @@ export class Sim {
     this.analyze();
     this.track = {};
     this.trackAcc = 0;
+    this.fluxT = 0;
   }
 
   /* Label connected free regions. Walls and openings separate regions.
@@ -415,9 +434,14 @@ export class Sim {
       this.age0,
       this.temp,
       this.temp0,
-      this.spd
+      this.spd,
+      this.fu,
+      this.fv,
+      this.mfu,
+      this.mfv
     ])
       a.fill(0);
+    this.fluxT = 0;
     this.analyze();
     const lab = this.labels,
       f = this.fresh,
@@ -576,7 +600,10 @@ export class Sim {
       v = this.v,
       p = this.p,
       div = this.div,
-      pNeu = this.pNeu;
+      pNeu = this.pNeu,
+      solid = this.solid,
+      fu = this.fu,
+      fv = this.fv;
     this.applyVelBC(u, v);
     for (let j = 1; j <= H; j++) {
       let c = j * S + 1;
@@ -584,9 +611,21 @@ export class Sim {
         if (pNeu[c]) {
           div[c] = 0;
           p[c] = 0;
+          fu[c] = 0;
+          fv[c] = 0;
           continue;
         }
-        div[c] = -0.5 * (u[c + 1] - u[c - 1] + v[c + S] - v[c - S]);
+        // Net flow out of the cell through its four faces. A wall face passes nothing.
+        const uc = u[c],
+          vc = v[c];
+        const r = solid[c + 1] ? 0 : pNeu[c + 1] ? u[c + 1] : 0.5 * (uc + u[c + 1]),
+          l = solid[c - 1] ? 0 : pNeu[c - 1] ? u[c - 1] : 0.5 * (uc + u[c - 1]),
+          b = solid[c + S] ? 0 : pNeu[c + S] ? v[c + S] : 0.5 * (vc + v[c + S]),
+          t = solid[c - S] ? 0 : pNeu[c - S] ? v[c - S] : 0.5 * (vc + v[c - S]);
+        div[c] = l - r + t - b;
+        // Flow across the right and bottom faces, before the pressure correction below.
+        fu[c] = r;
+        fv[c] = b;
       }
     }
     const om = this.omega,
@@ -634,7 +673,20 @@ export class Sim {
           pb = pNeu[c + S] ? pc : p[c + S];
         u[c] -= 0.5 * (pr - pl);
         v[c] -= 0.5 * (pb - pt);
+        fu[c] -= pr - pc;
+        fv[c] -= pb - pc;
       }
+    }
+  }
+
+  /** Running mean of the face flows: a plain mean at first, then an exponential one. Averaging balanced flows keeps them balanced. */
+  private averageFlux(dt: number): void {
+    this.fluxT += dt;
+    const a = dt / Math.min(this.fluxT, FLUX_TAU),
+      { fu, fv, mfu, mfv, N } = this;
+    for (let c = 0; c < N; c++) {
+      mfu[c] += a * (fu[c] - mfu[c]);
+      mfv[c] += a * (fv[c] - mfv[c]);
     }
   }
 
@@ -728,6 +780,7 @@ export class Sim {
 
     // 3. project to divergence-free ---------------------------------------
     this.project();
+    this.averageFlux(dt);
 
     // 4. scalars: fresh air, air age, temperature ------------------------
     const kk = Math.min(0.2, (this.mixing * dt) / (h * h));
@@ -859,7 +912,7 @@ export class Sim {
       sp += r.area * r.speed;
       ag += r.area * r.age;
       const v = r.speed,
-        c = v <= 0.3 ? 1 : Math.max(0, Math.min(1, (1.5 - v) / 1.2));
+        c = (1 - r.dead) * (v <= 0.3 ? 1 : Math.max(0, Math.min(1, (1.5 - v) / 1.2))); // still air is stuffy, not comfortable
       cm += r.area * c;
       if (r.t90 === null) unk = true;
       else if (r.t90 > worst) worst = r.t90;

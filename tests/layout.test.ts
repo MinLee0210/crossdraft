@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { decodeCell, deserialize, encodeCell, rle, serialize, unrle, type Layout } from '../lib/layout';
-import { T_FAN, T_WALL } from '../lib/sim';
+import { changedPhys, decodeCell, deserialize, encodeCell, PHYS_DEFAULTS, rle, serialize, unrle, type Layout } from '../lib/layout';
+import { T_DOOR, T_FAN, T_WALL } from '../lib/sim';
 
 const sample = (): Layout => {
   const types = new Uint8Array(40 * 30);
@@ -20,6 +20,21 @@ describe('layout codes', () => {
       back = deserialize(serialize(s));
     expect(back).toEqual(s);
     expect(decodeCell(back.types[100])).toEqual({ type: T_FAN, fdir: 5 });
+  });
+
+  it('decodes every cell type back to itself', () => {
+    for (let t = 0; t <= T_DOOR; t++) if (t !== T_FAN) expect(decodeCell(encodeCell(t, 0))).toEqual({ type: t, fdir: 0 });
+    for (let d = 0; d < 8; d++) expect(decodeCell(encodeCell(T_FAN, d))).toEqual({ type: T_FAN, fdir: d });
+  });
+
+  it('carries changed physics settings, drops defaults and clamps wild values', () => {
+    const phys = { gain: 60, swing: 6 };
+    expect(deserialize(serialize({ ...sample(), phys })).phys).toEqual(phys);
+    expect(changedPhys({ ...PHYS_DEFAULTS })).toBeUndefined();
+    expect(deserialize(serialize(sample())).phys).toBeUndefined(); // codes without settings mean the defaults
+    const ok = JSON.parse(serialize(sample()));
+    const s = deserialize(JSON.stringify({ ...ok, phys: { fanSpeed: 1e9, ceilH: 'x', other: 1 } }));
+    expect(s.phys).toEqual({ fanSpeed: 8 });
   });
 
   it('rejects malformed input with clear errors', () => {

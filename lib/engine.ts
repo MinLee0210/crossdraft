@@ -1,7 +1,7 @@
 import { arrowOf, clamp, fmt, pct } from './format';
 import { translate, type Lang } from './i18n';
 import { insights as makeInsights, type Insight } from './insights';
-import { decodeCell, deserialize, encodeCell, GRID_MAX, GRID_MIN, serialize, type Layout } from './layout';
+import { changedPhys, decodeCell, deserialize, encodeCell, GRID_MAX, GRID_MIN, PHYS_DEFAULTS, physOf, serialize, type Layout } from './layout';
 import { evaluateFengShui, type FsResult } from './fengshui';
 import { GifEncoder, medianCut, Quantizer } from './gif';
 import { detectAlignments, type Alignment } from './phongthuy';
@@ -12,7 +12,7 @@ import { DEFAULT_PLAN_PRESET, PRESETS } from './presets';
 import { hitItem, TEXT_MAX, TEXT_SIZE_M, COORD_MAX, type WorldItem } from './world';
 import { deserializeProject, fromProjectHash, MAX_BOARDS, NAME_MAX, PROJECT_VERSION, serializeProject, toProjectHash, type Project } from './project';
 import { hasDrawing, projectIsDrawn, readLegacyV2, readProjectCode, saveProjectCode } from './storage';
-import { flowThrough, type FlowResult } from './flow';
+import { blockage, flowThrough, type FlowResult } from './flow';
 import { Sim, T_DOOR, T_FAN, T_HEAT, T_OPEN, T_SCREEN, T_WALL, type Mode, type RoomStat, type Score } from './sim';
 import { MODES, TOOLS, type View } from './tools';
 import { drawLegend, render } from './render';
@@ -71,6 +71,8 @@ export interface UiState {
   lang: Lang;
   phongThuy: boolean;
   flow: FlowResult;
+  /** Share of the board's width across the wind that the drawing covers, 0 to 1. */
+  blockage: number;
   insights: Insight[];
   alignments: Alignment[];
   fengShui: FsResult | null;
@@ -155,7 +157,6 @@ interface Board {
   plife: F32;
 }
 type F32 = Float32Array<ArrayBuffer>;
-const PHYS_KEYS = ['mixing', 'swirl', 'heatDT', 'fanSpeed', 'iters', 'omega', 'cool', 'coolPlan', 'gain', 'ceilH'] as const;
 const DEMO_MIN = { W: 70, H: 50 }; // cells: the studio example is 60 x 40 plus a margin
 const BOARD_GAP_M = 3,
   TITLE_PX = 26;
@@ -245,7 +246,7 @@ export class Engine {
   aligns: Alignment[] = [];
   private fengShui: FsResult | null = null;
   private sweepCount: 8 | 16 = 8;
-  private sweepSec = 60;
+  private sweepSec = 120; // the same as an A/B test, so the two give comparable scores
   private sweepMsg = '';
   sweepRun: { sweep: SweepJob; wasRunning: boolean } | null = null;
   private sweepResult: { rows: SweepRow[]; speed: number; seconds: number } | null = null;
@@ -379,6 +380,7 @@ export class Engine {
       lang: this.lang,
       phongThuy: this.phongThuy,
       flow: this.flow,
+      blockage: blockage(s),
       insights: this.insightList,
       alignments: this.aligns,
       fengShui: this.fengShui,
@@ -977,12 +979,12 @@ export class Engine {
     return this.layoutOf(this.sim);
   }
   private layoutOf(s: Sim): Layout {
-    return { mode: s.mode, W: s.W, H: s.H, cell: s.cellSize, wind: { speed: s.speed, deg: s.deg }, types: this.typesOf(s) };
+    return { mode: s.mode, W: s.W, H: s.H, cell: s.cellSize, wind: { speed: s.speed, deg: s.deg }, types: this.typesOf(s), phys: changedPhys(s) };
   }
-  /** A solver for a layout, with the physics settings of `like`. Used when a board is created or loaded. */
-  private simFromLayout(l: Layout, like: Sim): Sim {
+  /** A solver for a layout, physics settings included. Used when a board is created or loaded. */
+  private simFromLayout(l: Layout): Sim {
     const ns = new Sim(l.W, l.H);
-    for (const k of PHYS_KEYS) ns[k] = like[k];
+    Object.assign(ns, l.phys);
     ns.mode = l.mode;
     ns.cellSize = l.cell;
     let i = 0;
@@ -1002,6 +1004,7 @@ export class Engine {
     const s = this.sim;
     s.mode = l.mode;
     s.cellSize = l.cell;
+    Object.assign(s, PHYS_DEFAULTS, l.phys);
     this.dropSweep();
     this.setTypes(l.types);
     s.setWind(l.wind.speed, l.wind.deg);
@@ -1332,6 +1335,7 @@ export class Engine {
       return;
     }
     if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
+    if (this.testLocked()) return;
     const tool: Tool = e.button === 2 ? 'erase' : this.tool;
     if (this.boardDown(e, tool) || this.worldDown(e, tool)) return;
     const target = this.boardAt(this.worldAt(e));
@@ -1551,7 +1555,10 @@ export class Engine {
     this.emit();
   };
   setSwing = (period: number): void => {
+    if (this.testLocked()) return;
     this.sim.swing = period;
+    this.dropSweep();
+    this.persist();
     this.emit();
   };
   rotateFan = (): void => {
@@ -1568,11 +1575,13 @@ export class Engine {
     this.emit();
   };
   resetFlow = (): void => {
+    if (this.testLocked()) return;
     this.sim.resetFlow();
     this.prewarm(4);
     this.updatePanels();
   };
   clear = (): void => {
+    if (this.testLocked()) return;
     if (this.cur.link) return void this.lockedHint();
     this.pushHist(this.types());
     this.sim.cell.fill(0);
@@ -1601,10 +1610,14 @@ export class Engine {
     this.emit();
   };
   setPhys = (k: 'mixing' | 'swirl' | 'fanSpeed' | 'heatDT' | 'gain' | 'ceilH', v: number): void => {
+    if (this.testLocked()) return;
     this.sim[k] = v;
+    this.dropSweep();
+    this.persist();
     this.emit();
   };
   setWind = (speed: number, deg: number): void => {
+    if (this.testLocked()) return;
     this.sim.setWind(speed, deg);
     this.sim.dirty = true;
     this.persist();
@@ -1638,7 +1651,7 @@ export class Engine {
     this.sweepRun = {
       sweep: createSweep(
         this.capture(),
-        { mixing: s.mixing, swirl: s.swirl, fanSpeed: s.fanSpeed, heatDT: s.heatDT, gain: s.gain, ceilH: s.ceilH },
+        { mixing: s.mixing, swirl: s.swirl, fanSpeed: s.fanSpeed, heatDT: s.heatDT, gain: s.gain, ceilH: s.ceilH, swing: s.swing },
         s.speed,
         this.sweepSec,
         this.sweepCount,
@@ -1739,7 +1752,7 @@ export class Engine {
       W = clamp(Math.round(wM / cell), GRID_MIN.W, GRID_MAX.W),
       H = clamp(Math.round(hM / cell), GRID_MIN.H, GRID_MAX.H);
     const ns = new Sim(W, H);
-    for (const k of PHYS_KEYS) ns[k] = this.sim[k];
+    Object.assign(ns, physOf(this.sim));
     ns.mode = 'plan';
     ns.cellSize = cell;
     ns.setWind(MODES.plan.speed, MODES.plan.deg);
@@ -1768,7 +1781,7 @@ export class Engine {
       `${src.name} ${this.t(linked ? 'board.linkSuffix' : 'board.copySuffix')}`.slice(0, NAME_MAX),
       snap(src.wx + ss.W * ss.cellSize + BOARD_GAP_M),
       src.wy,
-      this.simFromLayout(this.layoutOf(ss), ss)
+      this.simFromLayout(this.layoutOf(ss))
     );
     b.saved = { plan: sv.plan, section: sv.section };
     if (linked) b.link = src.link ?? src.id; // a copy of a copy follows the original
@@ -1804,6 +1817,12 @@ export class Engine {
       this.emit();
     }, 4500);
     this.emit();
+  }
+  /** True while an A/B test runs. The result must describe one unchanged design, so anything that would alter it is refused with a hint. */
+  private testLocked(): boolean {
+    if (!this.test) return false;
+    this.showToast(this.t('test.locked'));
+    return true;
   }
   /** Tells the user why a drawing action on a linked board did nothing. */
   private lockedHint(): void {
@@ -1942,6 +1961,7 @@ export class Engine {
 
   /** Resize the board (the area the solver covers) to roughly wM x hM metres. The drawing stays centred; undo history is cleared. Plan only. */
   setBoard = (wM: number, hM: number): void => {
+    if (this.testLocked()) return;
     if (this.cur.link) return void this.lockedHint();
     const s = this.sim;
     if (s.mode !== 'plan' || !(wM > 0) || !(hM > 0)) return;
@@ -1973,6 +1993,8 @@ export class Engine {
     if (this.cv) this.resizeCanvas();
   };
   setCellSize = (m: number): void => {
+    if (this.testLocked()) return;
+    this.dropSweep();
     this.sim.cellSize = m;
     this.sim.resetFlow();
     this.refit();
@@ -1981,6 +2003,7 @@ export class Engine {
   };
 
   switchMode = (m: Mode): void => {
+    if (this.testLocked()) return;
     if (this.cur.link) return void this.lockedHint();
     const s = this.sim;
     if (m === s.mode) return;
@@ -1988,7 +2011,8 @@ export class Engine {
     this.saved[s.mode] = this.capture();
     const next = this.saved[m];
     this.saved[m] = null;
-    if (next) this.applyLayout(next);
+    if (next)
+      this.applyLayout({ ...next, phys: physOf(s) }); // physics settings stay as they are when the view changes
     else {
       s.mode = m;
       s.cellSize = MODES[m].cell;
@@ -2009,6 +2033,7 @@ export class Engine {
   };
 
   loadPreset = (id: string, quiet = false): void => {
+    if (this.testLocked()) return;
     if (this.cur.link && !quiet) return void this.lockedHint();
     const s = this.sim,
       p = PRESETS[s.mode].find((q) => q.id === id) ?? PRESETS[s.mode][0];
@@ -2107,9 +2132,8 @@ export class Engine {
     this.drag = null;
     this.hover = null;
     this.editing = -1;
-    const like = this.sim;
     const boards = p.boards.map((r) => {
-      const b = this.shell(r.id, r.name, r.wx, r.wy, this.simFromLayout(deserialize(r.saved[r.mode]!), like));
+      const b = this.shell(r.id, r.name, r.wx, r.wy, this.simFromLayout(deserialize(r.saved[r.mode]!)));
       for (const m of ['plan', 'section'] as Mode[]) if (m !== r.mode && r.saved[m]) b.saved[m] = deserialize(r.saved[m]!);
       if (r.link) b.link = r.link;
       return b;
@@ -2163,6 +2187,7 @@ export class Engine {
         this.codeMsg = this.t('msg.loaded');
       } else {
         // a single layout goes into the active board
+        if (this.test) throw new Error(this.t('msg.busy'));
         const l = deserialize(text);
         this.pushHist(this.types());
         if (l.mode !== this.sim.mode) this.saved[this.sim.mode] = this.capture();
@@ -2186,6 +2211,8 @@ export class Engine {
   }
   startTest = (slot: Slot): void => {
     if (this.test || this.sweepRun) return;
+    if (this.drag) this.endDrag(); // finish a stroke in progress, so the test sees the final drawing
+    this.resizeDrag = null;
     if (!this.sim.rooms.length) {
       this.cmpMsg = this.t('msg.needRoom');
       this.emit();
@@ -2223,7 +2250,7 @@ export class Engine {
   }
   loadSlot = (k: Slot): void => {
     const r = this.slots[k];
-    if (!r) return;
+    if (!r || this.testLocked()) return;
     this.pushHist(this.types());
     if (r.state.mode !== this.sim.mode) this.saved[this.sim.mode] = this.capture();
     this.applyLayout(r.state);

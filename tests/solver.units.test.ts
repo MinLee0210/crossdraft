@@ -27,7 +27,7 @@ describe('Sim.score', () => {
   });
   it('gives 100 to a perfect room and 30 to a stale, still one', () => {
     expect(Sim.score([stat({ fresh: 1, dead: 0, speed: 0.1 })])!.score).toBe(100);
-    expect(Sim.score([stat({ fresh: 0, dead: 1, speed: 0 })])!.score).toBe(20);
+    expect(Sim.score([stat({ fresh: 0, dead: 1, speed: 0 })])!.score).toBe(0); // still, stale air earns nothing, not even comfort
   });
   it('comfort is 1 up to 0.3 m/s, 0 from 1.5 m/s, linear between', () => {
     const c = (speed: number) => Sim.score([stat({ speed })])!.comfort;

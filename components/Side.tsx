@@ -3,11 +3,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Engine, TestResult, UiState } from '@/lib/engine';
 import { FS_SOURCES } from '@/lib/fengshui';
+import { BLOCKAGE_MAX } from '@/lib/flow';
 import { beaufort, compass, fmt, pct } from '@/lib/format';
 import { GRID_MAX, GRID_MIN } from '@/lib/layout';
 import { MAX_BOARDS } from '@/lib/project';
 import { PRESETS } from '@/lib/presets';
 import { WIND_PRESETS } from '@/lib/winds';
+import { SCORE_NOISE } from '@/lib/sim';
 import { summarise } from '@/lib/sweep';
 import { useLang, useT } from './I18n';
 import { WindRose } from './WindRose';
@@ -334,6 +336,9 @@ function Sweep({ engine, ui }: Props) {
 }
 
 /* ----------------------------------------------------------------- rooms */
+/** Two significant figures: the model does not support more. */
+const fmtRough = (v: number): string => (v > 0 ? '~' + fmt(Number(v.toPrecision(2)), 0) : '0');
+
 function Rooms({ ui }: Pick<Props, 'ui'>) {
   const t = useT(),
     lang = useLang();
@@ -390,6 +395,7 @@ function Rooms({ ui }: Pick<Props, 'ui'>) {
         <details className="blk">
           <summary>{t('flow.title')}</summary>
           <p className="hint">{t('flow.hint')}</p>
+          {ui.blockage > BLOCKAGE_MAX && <p className="note">{t('flow.blocked', { pct: Math.round(ui.blockage * 100) })}</p>}
           <div className="tablewrap">
             <table className="m">
               <thead>
@@ -402,7 +408,7 @@ function Rooms({ ui }: Pick<Props, 'ui'>) {
                 {ui.flow.rooms.map((r) => (
                   <tr key={r.id}>
                     <td>{ui.stats.find((x) => x.id === r.id)?.name ?? r.id}</td>
-                    <td>{fmt(r.ach, 0)}</td>
+                    <td>{fmtRough(r.ach)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -492,7 +498,7 @@ function delta(m: Metric, A: TestResult, B: TestResult, t: (k: string) => string
   const txt =
     (dv > 0 ? '+' : '') +
     (m.kind === 'pct' ? Math.round(dv * 100) + ' ' + t('cmp.pts') : m.kind === 'score' ? fmt(dv, 0) : m.kind === 'speed' ? fmt(dv, 2) : fmt(dv, 0) + ' s');
-  const cls = m.good === 0 ? 'muted' : dv * m.good > 0 ? 'good' : 'bad';
+  const cls = m.good === 0 || (m.kind === 'score' && Math.abs(dv) <= SCORE_NOISE) ? 'muted' : dv * m.good > 0 ? 'good' : 'bad';
   return <span className={cls}>{txt}</span>;
 }
 
@@ -578,6 +584,8 @@ function Compare({ engine, ui }: Props) {
           </table>
         </div>
       )}
+      {A?.sc && B?.sc && Math.abs(B.sc.score - A.sc.score) <= SCORE_NOISE && <p className="note">{t('cmp.close', { n: SCORE_NOISE })}</p>}
+      {A && B && Math.abs(A.T - B.T) > 1 && <p className="note">{t('cmp.lengths', { a: fmt(A.T, 0), b: fmt(B.T, 0) })}</p>}
       <div className="btnrow">
         <button type="button" className="btn sm" disabled={!A} onClick={() => engine.loadSlot('A')}>
           {t('cmp.loadA')}

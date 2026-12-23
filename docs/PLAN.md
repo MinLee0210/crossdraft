@@ -36,8 +36,9 @@ Rewritten as a Next.js (App Router, TypeScript) static site with vitest tests fo
 - Wall heat loss constants are plausible, not measured
 - Large grid (160x106) is slow (~8 ms/step)
 - Layouts saved per browser only
-- Solver suite is slow (~2 min); no UI/browser tests yet
-- Next.js port verified by typecheck, build and unit tests, not yet by automated browser tests
+- Air changes read high when the house fills much of the board (see ALGORITHMS.md section 5); the app warns but does not correct for it
+- No validation against measurements or CFD yet
+- GIF export and the share link are not covered by browser tests
 
 ## Risks
 - Users quoting numbers as certified: keep disclaimers, add validation page early.
@@ -54,4 +55,8 @@ Rewritten as a Next.js (App Router, TypeScript) static site with vitest tests fo
 - 2026-10: diagonal fans were 3-5x weaker than east/south/west/north ones (jet cells touched only at corners, so projection cancelled them). Two upstream bridge cells now make the jet 4-connected; all 8 directions give the same jet. Found by the new per-direction fan tests.
 - 2026-10: solver tests split by file and the heat-gain test moved to a smaller grid: suite ~125 s to ~45 s
 - 2026-10: screens are porous cells with quadratic drag rather than thin solid walls, so they slow air instead of stopping it; needed to model feng shui remedies honestly
-- 2026-10: wind sweep runs time-sliced on the main thread instead of a Web Worker (simpler to ship; revisit if it feels sluggish)
+- 2026-10: wind sweep runs time-sliced on the main thread instead of a Web Worker (simpler to ship; revisit if it feels sluggish). Superseded: each direction now runs in a Web Worker
+- 2026-12: air flow through openings is read from balanced face flows, averaged over 20 s, instead of cell-centre velocities. Inflow and outflow used to differ by up to 4.7 times in the examples, and the result did not converge as the grid was refined
+- 2026-12: still air no longer earns comfort points (a sealed room scored 20 or more out of 100)
+- 2026-12: the design is locked while an A/B test runs, and score gaps of 5 points or less are shown as a tie
+- 2026-12: physics settings and fan swing are part of the layout code (`phys`, only values that differ from the defaults). Codes without them load with the defaults

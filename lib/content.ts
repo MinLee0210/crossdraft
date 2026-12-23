@@ -170,7 +170,7 @@ export const ARTICLES: Record<Exclude<Slug, 'examples' | 'faq'>, Article> = {
           en: [
             'Fresh air: the average share of air that has come from outside, from 0% to 100%.',
             'Dead zone: the share of the room whose smoothed air speed is below a threshold, 0.1 m/s by default.',
-            'Draught comfort: 100% while the speed stays under 0.3 m/s, falling to 0 at 1.5 m/s.',
+            'Draught comfort: 100% while the speed stays under 0.3 m/s, falling to 0 at 1.5 m/s. Dead zones do not count as comfortable.',
             'Air age: how long, on average, the air has been inside.',
             'T90: the time for the room to reach 90% fresh air starting from still, stale air.',
             'Score: 50 × stale air flushed + 30 × (1 − dead zone) + 20 × comfort, out of 100. It is a way to compare two layouts under the same test, not a standard.'
@@ -178,7 +178,7 @@ export const ARTICLES: Record<Exclude<Slug, 'examples' | 'faq'>, Article> = {
           vi: [
             'Không khí sạch: tỷ lệ trung bình không khí đến từ bên ngoài, từ 0% đến 100%.',
             'Vùng lặng gió: phần diện tích phòng có tốc độ khí đã làm mượt thấp hơn một ngưỡng, mặc định 0,1 m/s.',
-            'Độ dễ chịu về gió lùa: 100% khi tốc độ dưới 0,3 m/s, giảm về 0 ở 1,5 m/s.',
+            'Độ dễ chịu về gió lùa: 100% khi tốc độ dưới 0,3 m/s, giảm về 0 ở 1,5 m/s. Vùng lặng gió không được tính là dễ chịu.',
             'Tuổi không khí: trung bình không khí đã ở trong phòng bao lâu.',
             'T90: thời gian để phòng đạt 90% không khí sạch khi bắt đầu từ không khí tù, đứng yên.',
             'Điểm: 50 × phần khí tù được thay + 30 × (1 − vùng lặng gió) + 20 × độ dễ chịu, trên 100. Đây là cách để so sánh hai bố cục trong cùng một bài thử, không phải một tiêu chuẩn.'

@@ -36,9 +36,11 @@ For each cell, trace backward along the velocity for one step and read the field
 
 ### 2.5 Projection (pressure solve)
 Real air does not compress, but the steps above can create divergence. Projection fixes that (a Helmholtz-Hodge step):
-1. Compute divergence with central differences.
-2. Solve the pressure Poisson equation with **SOR** (successive over-relaxation, a faster Gauss-Seidel): 16 iterations, relaxation factor `omega = 1.8`. (1.95 diverges; more iterations do not reduce the remaining divergence, which is structural.)
-3. Subtract the pressure gradient from the velocity.
+1. Compute the net flow out of each cell through its four faces. A face shared by two air cells carries the mean of their velocities, a wall face carries nothing, and a face on the windward edge carries the wind.
+2. Solve the pressure Poisson equation with **SOR** (successive over-relaxation, a faster Gauss-Seidel): 16 iterations, relaxation factor `omega = 1.8`. (1.95 diverges.)
+3. Subtract the pressure gradient from the velocity, both at the cell centres (`u`, `v`, which move everything) and on the faces (`fu`, `fv`).
+
+The face flows balance in every cell once the pressure has converged; the cell-centre velocities only do so approximately. So volumes of air are always read from the faces, averaged over the last 20 s (`mfu`, `mfv`) to smooth passing eddies. At the start of a run the pressure in a nearly closed room is still building up, so inflow and outflow differ at first (by a third after 20 s in the one-sided example) and agree within 2% after about 80 s.
 
 Wall cells and the ghost cells on inflow and closed sides use a Neumann mask (`pNeu`): they are skipped as pressure neighbours, so no air flows through a wall. Velocity inside walls is set to zero. Pressure is kept in velocity units, which is why no `dt` shows up in these formulas.
 
@@ -55,12 +57,13 @@ Each of the four sides is one of: **inflow** (the side facing the wind, ghost ce
 ## 3. Reading the rooms
 - **Rooms:** a breadth-first flood fill over empty cells. Walls and openings block the fill, so an opening separates two regions. A region touching the edge is *outside*; a region under 4 cells is a *pocket*; the others become rooms R1, R2, ...
 - **Statistics:** per room, the means of speed, fresh air, age and temperature; the **dead zone** is the share of cells whose smoothed speed is below the threshold; **T90** is the first time the room's mean fresh air reaches 90%.
-- **Score:** `50 x flushed + 30 x (1 - dead zone) + 20 x comfort`, where comfort is 1 up to 0.3 m/s and falls linearly to 0 at 1.5 m/s.
+- **Score:** `50 x flushed + 30 x (1 - dead zone) + 20 x comfort`, where comfort is 1 up to 0.3 m/s and falls linearly to 0 at 1.5 m/s, times the share of the room that is not a dead zone, so still air earns no comfort. The score rises with the length of a run (59 at 30 s, 76 at 120 s and 82 at 300 s in one cross-ventilated room, before the dead-zone factor), so compare runs of equal length. Halving the cell size moved the gap between two similar layouts by about 5 points, so the A/B table treats a gap of 5 or less (`SCORE_NOISE`) as a tie.
+- **Air changes per hour** (`lib/flow.ts`): inflow through a room's outside openings, read from the averaged face flows, per hour and divided by the room's area. Plan view only, full-height openings.
 - **Insights** (`lib/insights.ts`): rules over those numbers and the openings: sealed room, one opening, openings that only lead to other rooms, many openings but little flow, a well-flushed room, large dead zones, no wind. Openings are found as connected groups of opening cells (`lib/openings.ts`) with the rooms they touch.
 - **Feng shui check** (`lib/phongthuy.ts`): looks at pairs of exterior openings of the same room that sit within 2 cells of one axis, at least 10 cells apart, with no wall along the straight line between them. It reports the mean air speed along that line. It detects geometry and measures air only. It does not score luck.
 
 ### 3.1 Wind-direction sweep
-`Sweep` (`lib/sweep.ts`) copies the drawing into its own solver and, for each of 8 or 16 compass directions, resets the flow, runs for a fixed time at the current wind speed, and records the score. Results are ranked and drawn as a wind rose: one wedge per direction, longer and more opaque for a better score. It runs on the main thread in 14 ms slices per frame, so the page stays usable, but it takes about a minute. Results are discarded when the drawing changes. Short runs rank directions fairly because every direction gets the same time, but the scores are not settled values.
+`Sweep` (`lib/sweep.ts`) copies the drawing into its own solver and, for each of 8 or 16 compass directions, resets the flow, runs for a fixed time at the current wind speed, and records the score. Results are ranked and drawn as a wind rose: one wedge per direction, longer and more opaque for a better score. Each direction runs in its own Web Worker (up to 4 at once), with a time-sliced run on the main thread as a fallback. Results are discarded when the drawing, the cell size, a physics setting or the fan swing changes. Each direction gets the same time, 120 s by default like an A/B test.
 
 ## 4. Drawing the flow
 - **Colour fields:** the chosen field (heat, fresh air, speed, air age) goes through a 256-entry colour ramp into an `ImageData` of `W x H` pixels, which the canvas scales up with smoothing. Ramps differ for light and dark themes.
@@ -72,6 +75,17 @@ Each of the four sides is one of: **inflow** (the side facing the wind, ghost ce
 - **2D only.** A plan has no flow over the roof, so indoor speeds and deflection around buildings are overstated.
 - **No turbulence model.** Turbulence is approximated by a constant eddy diffusivity and vorticity confinement, not by k-epsilon or LES.
 - **First-order numerics.** Semi-Lagrangian advection blurs sharp fronts; some divergence remains near corners.
+- **The board squeezes the wind.** Air cannot leave through the windward edge, so a house that fills much of the board speeds the air up around and through it. For a 15 x 10 m room with two aligned 2 m windows in a 3 m/s wind, the air changes per hour were:
+
+  | Board | Share of the board blocked | ACH |
+  |---|---|---|
+  | 22 x 14 m | 71% | 244 |
+  | 30 x 20 m | 50% | 183 |
+  | 45 x 30 m | 33% | 119 |
+  | 60 x 40 m | 25% | 74 |
+
+  The app warns above one third. Cell size matters much less: 199, 183 and 204 for 0.5, 0.25 and 0.125 m cells on the 30 x 20 m board. Before flows were read from the faces the same three cells gave 282, 222 and 437.
+- **Not validated.** No case has been checked against a wind tunnel or a CFD code yet.
 - **Cell-aligned walls**, thin openings, and constants (heat loss, heat gain) that are plausible, not measured.
 - **Qualitative:** compare layouts against each other. For accuracy use a validated CFD tool such as OpenFOAM.
 
